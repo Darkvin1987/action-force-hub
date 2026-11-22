@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
 import BottomNav from "@/components/BottomNav";
+import TopBar from "@/components/TopBar";
 
 export default async function AuthenticatedLayout({
   children,
@@ -26,6 +27,10 @@ export default async function AuthenticatedLayout({
 
   return (
     <>
+      <TopBar
+        role={profile.role}
+        memberCode={profile.member_code}
+      />
       {children}
       <BottomNav role={profile.role} />
     </>

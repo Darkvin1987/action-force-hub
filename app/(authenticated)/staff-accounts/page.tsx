@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
 import StaffAccountsForm from "./StaffAccountsForm";
-import TopBar from "@/components/TopBar";
 import BottomNav from "@/components/BottomNav";
 
 export const instant = false;
@@ -25,11 +24,6 @@ export default async function StaffAccountsPage() {
 
   return (
     <main className="app-shell">
-      <TopBar
-        role={profile.role}
-        memberCode={profile.member_code}
-      />
-
       <div
         style={{
           maxWidth: 1100,

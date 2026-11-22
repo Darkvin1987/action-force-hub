@@ -2,7 +2,6 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
-import TopBar from "@/components/TopBar";
 import MemoPermissionsClient from "./MemoPermissionsClient";
 
 export const instant = false;
@@ -22,8 +21,6 @@ export default async function MemoPermissionsPage() {
 
   return (
     <main className="app-shell">
-      <TopBar role={profile.role} memberCode={profile.member_code} />
-
       <div
         style={{
           maxWidth: 1100,

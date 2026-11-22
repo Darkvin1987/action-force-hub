@@ -1,7 +1,7 @@
 
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
-import TopBar from "@/components/TopBar";
+
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
 import CRMClient from "./CRMClient";
 
@@ -19,11 +19,6 @@ export default async function CRMPage() {
 
   return (
     <main className="crm-page">
-      <TopBar
-        role={staff.role}
-        memberCode={staff.member_code}
-      />
-
       <CRMClient />
     </main>
   );
