@@ -85,7 +85,7 @@ export async function getSalesStatusCounts(
     countOrders((q) =>
       q
         .filter("psi_unit_count", "is", "null")
-        .eq("status_name", "Active")
+        .eq("step_name", "Installation Complete")
     ),
 
     // Installation Stage
