@@ -243,11 +243,21 @@ function buildLeaderboard(
       };
     });
 
+
   roleStaff.sort((a, b) => {
+    // Primary ranking: COMM Units (highest first).
+    if (b.psiUnits !== a.psiUnits) {
+      return b.psiUnits - a.psiUnits;
+    }
+
+    // Secondary ranking:
+    // GAM / AM: Group Sales (highest first).
+    // SC: NET Sales (highest first).
     if (b.netSales !== a.netSales) {
       return b.netSales - a.netSales;
     }
 
+    // Final tie-breaker: Staff Name (alphabetical).
     return a.staffName.localeCompare(b.staffName);
   });
 
