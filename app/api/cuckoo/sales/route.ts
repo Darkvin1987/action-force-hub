@@ -67,6 +67,70 @@ async function getMonthlyTarget(
   return globalTarget?.target_units ?? 0;
 }
 
+/**
+ * Calculate Total Commission Unit NET.
+ *
+ * Sum psi_unit_count for personal sales and authorised
+ * team members' sales with NET dates within the selected
+ * Malaysia calendar month.
+ *
+ * Decimal values are preserved.
+ */
+async function getTeamCommissionUnitsNet(
+  admin: ReturnType<typeof createAdminClient>,
+  memberCodes: string[],
+  year: number,
+  month: number
+): Promise<number> {
+  if (memberCodes.length === 0) {
+    return 0;
+  }
+
+  const from = `${year}-${String(month).padStart(2, "0")}-01`;
+
+  const nextMonth = new Date(Date.UTC(year, month, 1));
+
+  const toExclusive = [
+    nextMonth.getUTCFullYear(),
+    String(nextMonth.getUTCMonth() + 1).padStart(2, "0"),
+    "01",
+  ].join("-");
+
+  const pageSize = 1000;
+  let offset = 0;
+  let totalCommissionUnits = 0;
+
+  while (true) {
+    const { data, error } = await admin
+      .from("cuckoo_sales_orders")
+      .select("psi_unit_count")
+      .in("member_code", memberCodes)
+      .gte("net_date", from)
+      .lt("net_date", toExclusive)
+      .range(offset, offset + pageSize - 1);
+
+    if (error) {
+      throw new Error(
+        `Unable to retrieve commission units: ${error.message}`
+      );
+    }
+
+    const orders = data ?? [];
+
+    for (const order of orders) {
+      totalCommissionUnits += Number(order.psi_unit_count ?? 0);
+    }
+
+    if (orders.length < pageSize) {
+      break;
+    }
+
+    offset += pageSize;
+  }
+
+  return totalCommissionUnits;
+}
+
 export async function GET(request: Request) {
   try {
     // 1. Authenticate the logged-in staff member.
@@ -118,8 +182,8 @@ export async function GET(request: Request) {
     const admin = createAdminClient();
 
     // 4. Retrieve the authorised reporting team.
-    // IMPORTANT: Pass the selected month and year so recruitment
-    // figures follow the period selected on the Sales Results page.
+    // Pass the selected month and year so recruitment
+    // figures follow the selected Sales Results period.
     const teamInfo = await getAuthorisedTeamMembers(
       admin,
       {
@@ -135,6 +199,15 @@ export async function GET(request: Request) {
       }
     );
 
+    // Include personal sales and authorised team sales.
+    // Remove duplicates to prevent double-counting.
+    const commissionMemberCodes = [
+      ...new Set([
+        staff.member_code,
+        ...teamInfo.teamMemberCodes,
+      ]),
+    ];
+
     // 5. Retrieve personal and team sales figures.
     const [
       personalSales,
@@ -142,6 +215,7 @@ export async function GET(request: Request) {
       personalTarget,
       teamTarget,
       salesStatus,
+      teamCommissionUnitsNet,
     ] = await Promise.all([
       getPersonalSales(admin, staff.member_code, year, month),
 
@@ -163,7 +237,14 @@ export async function GET(request: Request) {
 
       getSalesStatusCounts(
         admin,
-        [staff.member_code, ...teamInfo.teamMemberCodes],
+        commissionMemberCodes,
+        year,
+        month
+      ),
+
+      getTeamCommissionUnitsNet(
+        admin,
+        commissionMemberCodes,
         year,
         month
       ),
@@ -206,6 +287,9 @@ export async function GET(request: Request) {
 
         personalSales,
         teamSales,
+
+        // Personal + authorised team commission units NET.
+        teamCommissionUnitsNet,
 
         monthlyTargets: {
           personal: personalTarget,

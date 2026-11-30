@@ -3,7 +3,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-
 import AppFooter from "@/components/AppFooter";
 
 type SalesSummary = {
@@ -42,6 +41,10 @@ type SalesApiResponse = {
   };
   personalSales: SalesSummary;
   teamSales: SalesSummary;
+
+  // Total psi_unit_count for authorised team NET sales.
+  teamCommissionUnitsNet: number;
+
   monthlyTargets: {
     personal: number;
     team: number;
@@ -264,6 +267,10 @@ export default function SalesClient({
   const personalNetTotal = personalSales?.total ?? 0;
   const teamNetTotal = teamSales?.total ?? 0;
 
+  // Total commission units from authorised team NET sales.
+  const teamCommissionUnitsNet =
+    salesData?.teamCommissionUnitsNet ?? 0;
+
   const activeMembers = teamSync?.teamMemberCount ?? 0;
   const newRecruits = teamSync?.newRecruitsThisMonth ?? 0;
 
@@ -341,7 +348,9 @@ export default function SalesClient({
         <div className="sales-title-row">
           <div>
             <p className="sales-eyebrow">ACTION FORCE HUB</p>
+
             <h1>Sales Results</h1>
+
             <p className="sales-muted">
               Track your performance and your team's progress.
             </p>
@@ -444,7 +453,6 @@ export default function SalesClient({
         {/* Main dashboard cards */}
         <section className="section">
           <div className="dashboard-cards-grid">
-
             {/* Monthly Sales Targets - based on Overall Sales */}
             <article className="dashboard-info-card">
               <div className="dashboard-card-heading">
@@ -635,13 +643,24 @@ export default function SalesClient({
                 </div>
               </div>
 
+              {/* Separate section to create the matching divider */}
+              <div className="net-sales-section">
+                <div className="net-sales-total team-net-total">
+                  <span>Total Commission Unit NET</span>
+                  <strong>
+                    {loading
+                      ? "..."
+                      : formatUnits(teamCommissionUnitsNet)}
+                  </strong>
+                </div>
+              </div>
+
               <p className="sales-period">
                 NET Date Period: {year}-{String(month).padStart(2, "0")}-01
                 {" "}to{" "}
                 {personalSales?.monthTo ?? ""}
               </p>
             </article>
-
           </div>
         </section>
 
