@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -51,6 +52,34 @@ type CRMApiResponse = {
   error?: string;
 };
 
+const MONTHS = [
+  { value: "01", label: "January" },
+  { value: "02", label: "February" },
+  { value: "03", label: "March" },
+  { value: "04", label: "April" },
+  { value: "05", label: "May" },
+  { value: "06", label: "June" },
+  { value: "07", label: "July" },
+  { value: "08", label: "August" },
+  { value: "09", label: "September" },
+  { value: "10", label: "October" },
+  { value: "11", label: "November" },
+  { value: "12", label: "December" },
+];
+
+function getMalaysiaCurrentMonthYear() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+
+  return {
+    year: parts.find((part) => part.type === "year")?.value ?? "2026",
+    month: parts.find((part) => part.type === "month")?.value ?? "01",
+  };
+}
+
 function formatDate(value: string | null) {
   if (!value) return "Not available";
 
@@ -102,13 +131,26 @@ function getStatusClass(status: string) {
 export default function CRMClient() {
   const searchParams = useSearchParams();
 
+  const initialPeriod = getMalaysiaCurrentMonthYear();
+
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [statuses, setStatuses] = useState<StatusOption[]>([]);
 
   const [search, setSearch] = useState("");
 
+  // Default to the current Malaysia month and year.
+  const [selectedMonth, setSelectedMonth] = useState(
+    initialPeriod.month
+  );
+
+  const [selectedYear, setSelectedYear] = useState(
+    initialPeriod.year
+  );
+
   // Default status when CRM first opens.
-  const [statusFilter, setStatusFilter] = useState("Incomplete Payment");
+  const [statusFilter, setStatusFilter] = useState(
+    "Incomplete Payment"
+  );
 
   // Customer details popup.
   const [selected, setSelected] = useState<Customer | null>(null);
@@ -120,7 +162,15 @@ export default function CRMClient() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 20;
 
-  // Retrieve all historical CRM records from Supabase.
+  // Generate year options from current year backwards.
+  const currentYear = Number(initialPeriod.year);
+
+  const years = Array.from(
+    { length: 7 },
+    (_, index) => currentYear - index
+  );
+
+  // Retrieve customer records for the selected month and year.
   // This request does not trigger CUCKOO API synchronisation.
   useEffect(() => {
     const controller = new AbortController();
@@ -129,12 +179,21 @@ export default function CRMClient() {
       try {
         setLoading(true);
         setError("");
+        setSelected(null);
 
-        const response = await fetch("/api/crm/customers", {
-          method: "GET",
-          cache: "no-store",
-          signal: controller.signal,
+        const params = new URLSearchParams({
+          month: selectedMonth,
+          year: selectedYear,
         });
+
+        const response = await fetch(
+          `/api/crm/customers?${params.toString()}`,
+          {
+            method: "GET",
+            cache: "no-store",
+            signal: controller.signal,
+          }
+        );
 
         const result: CRMApiResponse = await response.json();
 
@@ -161,6 +220,8 @@ export default function CRMClient() {
             ? err.message
             : "Unable to retrieve customer records."
         );
+
+        setCustomers([]);
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -171,7 +232,7 @@ export default function CRMClient() {
     loadCustomers();
 
     return () => controller.abort();
-  }, []);
+  }, [selectedMonth, selectedYear]);
 
   // Apply status passed from Sales Results.
   // If no status is provided, default to Incomplete Payment.
@@ -226,10 +287,10 @@ export default function CRMClient() {
     });
   }, [customers, search, statusFilter]);
 
-  // Reset to page 1 when search or status changes.
+  // Reset to page 1 when search, status or period changes.
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, statusFilter]);
+  }, [search, statusFilter, selectedMonth, selectedYear]);
 
   // Pagination calculations.
   const totalPages = Math.ceil(
@@ -268,6 +329,10 @@ export default function CRMClient() {
     };
   }, [selected]);
 
+  const selectedMonthLabel =
+    MONTHS.find((month) => month.value === selectedMonth)?.label ??
+    selectedMonth;
+
   return (
     <>
       <div className="crm-container">
@@ -287,9 +352,46 @@ export default function CRMClient() {
           </div>
         </div>
 
-        {/* Customer search and status filter */}
+        {/* Customer search and filters */}
         <section className="crm-panel">
 
+          {/* Month and year selectors */}
+          <div className="crm-toolbar">
+            <select
+              className="crm-filter"
+              value={selectedMonth}
+              onChange={(event) =>
+                setSelectedMonth(event.target.value)
+              }
+              aria-label="Select sales month"
+            >
+              {MONTHS.map((month) => (
+                <option
+                  key={month.value}
+                  value={month.value}
+                >
+                  {month.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="crm-filter"
+              value={selectedYear}
+              onChange={(event) =>
+                setSelectedYear(event.target.value)
+              }
+              aria-label="Select sales year"
+            >
+              {years.map((year) => (
+                <option key={year} value={String(year)}>
+                  {year}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Customer search and status filter */}
           <div className="crm-toolbar">
             <input
               className="crm-search"
@@ -318,6 +420,11 @@ export default function CRMClient() {
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* Selected period */}
+          <div className="crm-results-count">
+            {selectedMonthLabel} {selectedYear}
           </div>
 
           {/* Results count */}
@@ -417,7 +524,7 @@ export default function CRMClient() {
 
                   <p>
                     {customers.length === 0
-                      ? "No CUCKOO sales records are currently available for your authorised team."
+                      ? `No CUCKOO sales records are available for your authorised team in ${selectedMonthLabel} ${selectedYear}.`
                       : "Try another search or change the sales status filter."}
                   </p>
                 </div>
@@ -723,6 +830,7 @@ export default function CRMClient() {
                   </div>
                 </div>
               </div>
+
               {/* Call Log */}
               {/*<div className="crm-detail-section">
                 <h3>Call Log</h3>

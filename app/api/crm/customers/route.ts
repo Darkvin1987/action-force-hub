@@ -1,5 +1,5 @@
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
@@ -272,7 +272,50 @@ function getCustomerStatuses(order: {
   return statuses;
 }
 
-export async function GET() {
+// Get the current Malaysia month and year.
+function getCurrentMalaysiaMonthYear() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+
+  return {
+    year: Number(
+      parts.find((part) => part.type === "year")?.value
+    ),
+    month: Number(
+      parts.find((part) => part.type === "month")?.value
+    ),
+  };
+}
+
+// Generate the selected month's date range.
+// The end date is exclusive.
+function getSelectedMonthRange(
+  year: number,
+  month: number
+) {
+  const from =
+    `${year}-${String(month).padStart(2, "0")}-01`;
+
+  const nextMonthDate = new Date(
+    Date.UTC(year, month, 1)
+  );
+
+  const toExclusive = [
+    nextMonthDate.getUTCFullYear(),
+    String(nextMonthDate.getUTCMonth() + 1).padStart(2, "0"),
+    "01",
+  ].join("-");
+
+  return {
+    from,
+    toExclusive,
+  };
+}
+
+export async function GET(request: NextRequest) {
   try {
     // 1. Authenticate the logged-in staff member.
     const staff = await getStaffProfile();
@@ -297,11 +340,58 @@ export async function GET() {
       );
     }
 
-    // 2. Connect to Supabase.
+    // 2. Read and validate selected month and year.
+    const searchParams = request.nextUrl.searchParams;
+
+    const requestedMonth = searchParams.get("month");
+    const requestedYear = searchParams.get("year");
+
+    const currentPeriod = getCurrentMalaysiaMonthYear();
+
+    const month = requestedMonth === null
+      ? currentPeriod.month
+      : Number(requestedMonth);
+
+    const year = requestedYear === null
+      ? currentPeriod.year
+      : Number(requestedYear);
+
+    if (
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid month selected.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      !Number.isInteger(year) ||
+      year < 2000 ||
+      year > 2100
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid year selected.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { from, toExclusive } =
+      getSelectedMonthRange(year, month);
+
+    // 3. Connect to Supabase.
     // CRM does not trigger CUCKOO API synchronisation.
     const admin = createAdminClient();
 
-    // 3. Retrieve active staff profiles.
+    // 4. Retrieve active staff profiles.
     const { data: staffRows, error: staffError } = await admin
       .from("staff_profiles")
       .select(
@@ -327,7 +417,7 @@ export async function GET() {
       );
     }
 
-    // 4. Determine the authorised team.
+    // 5. Determine the authorised team.
     const authorisedTeam = getAuthorisedTeam(
       currentStaff,
       allStaff
@@ -367,9 +457,9 @@ export async function GET() {
       });
     }
 
-    // 5. Retrieve ALL historical sales records from Supabase.
-    // No sales_date filter is applied.
-    // Retrieve records in batches of 1,000.
+    // 6. Retrieve sales records for the selected month.
+    // Filter using sales_date, from the 1st of the selected month
+    // until (but not including) the 1st of the following month.
 
     const pageSize = 1000;
     let offset = 0;
@@ -383,6 +473,8 @@ export async function GET() {
           "sales_no, member_code, brand, sales_date, net_date, step_name, status_name, is_paid, psi_unit_count, amount, raw_order"
         )
         .in("member_code", memberCodes)
+        .gte("sales_date", from)
+        .lt("sales_date", toExclusive)
         .order("sales_date", { ascending: false })
         .order("sales_no", { ascending: false })
         .range(offset, offset + pageSize - 1);
@@ -404,7 +496,7 @@ export async function GET() {
       offset += pageSize;
     }
 
-    // Remove duplicate sales orders.
+    // 7. Remove duplicate sales orders.
     // Each member_code + sales_no combination should appear only once.
     const uniqueSalesOrders = Array.from(
       new Map(
@@ -415,7 +507,7 @@ export async function GET() {
       ).values()
     );
 
-    // 6. Map member codes to consultant names.
+    // 8. Map member codes to consultant names.
     const consultantNames = new Map(
       visibleStaff.map((person) => [
         person.member_code,
@@ -423,7 +515,7 @@ export async function GET() {
       ])
     );
 
-    // 7. Convert stored sales orders into CRM records.
+    // 9. Convert stored sales orders into CRM records.
     const customers = uniqueSalesOrders.map((order) => {
       const raw = getRawOrder(order.raw_order);
 
@@ -525,7 +617,7 @@ export async function GET() {
       };
     });
 
-    // 8. Calculate the eight category counts.
+    // 10. Calculate the eight category counts.
     // An order can belong to more than one category.
     const summary = {
       total: customers.length,
@@ -568,7 +660,7 @@ export async function GET() {
       ).length,
     };
 
-    // 9. Return the CRM records.
+    // 11. Return the CRM records.
     return NextResponse.json(
       {
         success: true,

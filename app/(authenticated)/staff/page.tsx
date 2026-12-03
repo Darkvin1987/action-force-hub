@@ -1,9 +1,9 @@
+
 import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
-import BottomNav from "@/components/BottomNav";
 
 export const instant = false;
 
@@ -16,7 +16,6 @@ export default async function StaffPage() {
     redirect("/login");
   }
 
-  // Only Directors can access this page.
   if (profile.role !== "DIRECTOR") {
     redirect("/");
   }
@@ -68,7 +67,8 @@ export default async function StaffPage() {
           </h1>
 
           <p style={{ color: "#64748b", marginTop: 8 }}>
-            Manage staff profiles, reporting relationships, login accounts and memo permissions.
+            Manage staff registration, transfers, demotions, login accounts
+            and memo permissions.
           </p>
         </div>
 
@@ -79,12 +79,12 @@ export default async function StaffPage() {
             gap: 20,
           }}
         >
-          {/* Staff Management */}
+          {/* Staff Registration */}
           <Link href="/team-management" style={cardStyle}>
             <div style={iconStyle}>♙</div>
 
             <h2 style={{ fontSize: 19, fontWeight: 700 }}>
-              Staff Management
+              Staff Registration
             </h2>
 
             <p
@@ -95,12 +95,62 @@ export default async function StaffPage() {
                 marginTop: 8,
               }}
             >
-              Register new staff members and manage their reporting
+              Register new staff members and assign their initial reporting
               relationships within the organisation.
             </p>
 
             <div style={linkStyle}>
-              Manage Staff →
+              Register Staff →
+            </div>
+          </Link>
+
+          {/* Staff Transfer */}
+          <Link href="/staff-transfer" style={cardStyle}>
+            <div style={iconStyle}>⇄</div>
+
+            <h2 style={{ fontSize: 19, fontWeight: 700 }}>
+              Staff Transfer
+            </h2>
+
+            <p
+              style={{
+                color: "#64748b",
+                fontSize: 14,
+                lineHeight: 1.6,
+                marginTop: 8,
+              }}
+            >
+              Transfer individual Sales Consultants between AMs or move an
+              entire AM group under another GAM.
+            </p>
+
+            <div style={linkStyle}>
+              Manage Staff Transfers →
+            </div>
+          </Link>
+
+          {/* Staff Demotion */}
+          <Link href="/staff-demotion" style={cardStyle}>
+            <div style={iconStyle}>↓</div>
+
+            <h2 style={{ fontSize: 19, fontWeight: 700 }}>
+              Staff Demotion
+            </h2>
+
+            <p
+              style={{
+                color: "#64748b",
+                fontSize: 14,
+                lineHeight: 1.6,
+                marginTop: 8,
+              }}
+            >
+              Change staff positions with reporting-structure validation
+              before demotion.
+            </p>
+
+            <div style={linkStyle}>
+              Manage Staff Demotion →
             </div>
           </Link>
 
@@ -120,8 +170,8 @@ export default async function StaffPage() {
                 marginTop: 8,
               }}
             >
-              Create login accounts for registered staff members
-              and Independent Distributors.
+              Create login accounts for registered staff members and
+              Independent Distributors.
             </p>
 
             <div style={linkStyle}>
@@ -155,8 +205,6 @@ export default async function StaffPage() {
           </Link>
         </div>
       </div>
-
-      {/*<BottomNav role={profile.role} />*/}
     </main>
   );
 }
