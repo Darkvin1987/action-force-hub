@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -30,7 +29,6 @@ async function getMonthlyTarget(
   targetType: TargetType,
   memberCode: string
 ): Promise<number> {
-  // First, look for a target assigned specifically to this staff member.
   const { data: personalTarget, error: personalError } = await admin
     .from("monthly_sales_targets")
     .select("target_units")
@@ -45,11 +43,8 @@ async function getMonthlyTarget(
     );
   }
 
-  if (personalTarget) {
-    return personalTarget.target_units;
-  }
+  if (personalTarget) return personalTarget.target_units;
 
-  // If no individual target exists, use the global target.
   const { data: globalTarget, error: globalError } = await admin
     .from("monthly_sales_targets")
     .select("target_units")
@@ -68,13 +63,8 @@ async function getMonthlyTarget(
 }
 
 /**
- * Calculate Total Commission Unit NET.
- *
- * Sum psi_unit_count for personal sales and authorised
- * team members' sales with NET dates within the selected
- * Malaysia calendar month.
- *
- * Decimal values are preserved.
+ * Sum PSI commission units for personal sales and authorised team sales
+ * whose NET dates fall within the selected Malaysia calendar month.
  */
 async function getTeamCommissionUnitsNet(
   admin: ReturnType<typeof createAdminClient>,
@@ -82,14 +72,10 @@ async function getTeamCommissionUnitsNet(
   year: number,
   month: number
 ): Promise<number> {
-  if (memberCodes.length === 0) {
-    return 0;
-  }
+  if (memberCodes.length === 0) return 0;
 
   const from = `${year}-${String(month).padStart(2, "0")}-01`;
-
   const nextMonth = new Date(Date.UTC(year, month, 1));
-
   const toExclusive = [
     nextMonth.getUTCFullYear(),
     String(nextMonth.getUTCMonth() + 1).padStart(2, "0"),
@@ -110,21 +96,15 @@ async function getTeamCommissionUnitsNet(
       .range(offset, offset + pageSize - 1);
 
     if (error) {
-      throw new Error(
-        `Unable to retrieve commission units: ${error.message}`
-      );
+      throw new Error(`Unable to retrieve commission units: ${error.message}`);
     }
 
     const orders = data ?? [];
-
     for (const order of orders) {
       totalCommissionUnits += Number(order.psi_unit_count ?? 0);
     }
 
-    if (orders.length < pageSize) {
-      break;
-    }
-
+    if (orders.length < pageSize) break;
     offset += pageSize;
   }
 
@@ -143,30 +123,18 @@ export async function GET(request: Request) {
       );
     }
 
-    // 2. Read the selected period.
-    // If no month or year is supplied, use the current Malaysia month.
+    // 2. Read the selected period, defaulting to the current Malaysia month.
     const { searchParams } = new URL(request.url);
-
     const monthParam = searchParams.get("month");
     const yearParam = searchParams.get("year");
-
     const currentPeriod = getCurrentMalaysiaPeriod();
 
-    const month = monthParam
-      ? Number(monthParam)
-      : currentPeriod.month;
-
-    const year = yearParam
-      ? Number(yearParam)
-      : currentPeriod.year;
+    const month = monthParam ? Number(monthParam) : currentPeriod.month;
+    const year = yearParam ? Number(yearParam) : currentPeriod.year;
 
     if (
-      !Number.isInteger(month) ||
-      month < 1 ||
-      month > 12 ||
-      !Number.isInteger(year) ||
-      year < 2000 ||
-      year > 2100
+      !Number.isInteger(month) || month < 1 || month > 12 ||
+      !Number.isInteger(year) || year < 2000 || year > 2100
     ) {
       return NextResponse.json(
         { success: false, error: "Invalid month or year." },
@@ -174,16 +142,10 @@ export async function GET(request: Request) {
       );
     }
 
-    const targetMonth =
-      `${year}-${String(month).padStart(2, "0")}-01`;
-
-    // 3. Use the admin client for server-side database queries.
-    // Access is still restricted by the authenticated staff profile.
+    const targetMonth = `${year}-${String(month).padStart(2, "0")}-01`;
     const admin = createAdminClient();
 
-    // 4. Retrieve the authorised reporting team.
-    // Pass the selected month and year so recruitment
-    // figures follow the selected Sales Results period.
+    // 3. Retrieve the logged-in staff member's authorised reporting team.
     const teamInfo = await getAuthorisedTeamMembers(
       admin,
       {
@@ -193,22 +155,14 @@ export async function GET(request: Request) {
         manager_id: staff.manager_id,
         created_at: null,
       },
-      {
-        month,
-        year,
-      }
+      { month, year }
     );
 
-    // Include personal sales and authorised team sales.
-    // Remove duplicates to prevent double-counting.
     const commissionMemberCodes = [
-      ...new Set([
-        staff.member_code,
-        ...teamInfo.teamMemberCodes,
-      ]),
+      ...new Set([staff.member_code, ...teamInfo.teamMemberCodes]),
     ];
 
-    // 5. Retrieve personal and team sales figures.
+    // 4. Retrieve sales, targets, sales status, and commission units.
     const [
       personalSales,
       teamSales,
@@ -218,43 +172,15 @@ export async function GET(request: Request) {
       teamCommissionUnitsNet,
     ] = await Promise.all([
       getPersonalSales(admin, staff.member_code, year, month),
-
       getTeamSales(admin, teamInfo.teamMemberCodes, year, month),
-
-      getMonthlyTarget(
-        admin,
-        targetMonth,
-        "PERSONAL",
-        staff.member_code
-      ),
-
-      getMonthlyTarget(
-        admin,
-        targetMonth,
-        "TEAM",
-        staff.member_code
-      ),
-
-      getSalesStatusCounts(
-        admin,
-        commissionMemberCodes,
-        year,
-        month
-      ),
-
-      getTeamCommissionUnitsNet(
-        admin,
-        commissionMemberCodes,
-        year,
-        month
-      ),
+      getMonthlyTarget(admin, targetMonth, "PERSONAL", staff.member_code),
+      getMonthlyTarget(admin, targetMonth, "TEAM", staff.member_code),
+      getSalesStatusCounts(admin, commissionMemberCodes, year, month),
+      getTeamCommissionUnitsNet(admin, commissionMemberCodes, year, month),
     ]);
 
-    // 6. Retrieve the latest sync status for authorised team members.
-    let syncResults: Array<{
-      memberCode: string;
-      status: string;
-    }> = [];
+    // 5. Retrieve latest per-agent statuses for the logged-in staff member's team.
+    let syncResults: Array<{ memberCode: string; status: string }> = [];
 
     if (teamInfo.teamMemberCodes.length > 0) {
       const { data: syncStatuses, error: syncError } = await admin
@@ -274,53 +200,55 @@ export async function GET(request: Request) {
       }));
     }
 
-    // 7. Return the response expected by both dashboard pages.
+    // 6. Global last fully successful sync cycle, shared by all dashboard users.
+    const { data: lastSuccessfulCycle, error: cycleError } = await admin
+      .from("cuckoo_sales_sync_cycles")
+      .select("completed_at, expected_count, success_count")
+      .eq("cycle_status", "SUCCESS")
+      .not("completed_at", "is", null)
+      .order("completed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (cycleError) {
+      throw new Error(
+        `Unable to retrieve last completed sync cycle: ${cycleError.message}`
+      );
+    }
+
+    // 7. Return the response expected by the dashboard pages.
     return NextResponse.json(
       {
         success: true,
-
-        selectedPeriod: {
-          month,
-          year,
-          targetMonth,
-        },
-
+        selectedPeriod: { month, year, targetMonth },
         personalSales,
         teamSales,
-
-        // Personal + authorised team commission units NET.
         teamCommissionUnitsNet,
-
         monthlyTargets: {
           personal: personalTarget,
           team: teamTarget,
           targetMonth,
         },
-
         teamSync: {
           teamMemberCount: teamInfo.teamMemberCount,
           newRecruitsThisMonth: teamInfo.newRecruitsThisMonth,
           results: syncResults,
         },
-
         salesStatus,
+        lastSyncCompletedAt: lastSuccessfulCycle?.completed_at ?? null,
+        lastSyncExpectedCount: lastSuccessfulCycle?.expected_count ?? 0,
+        lastSyncSuccessCount: lastSuccessfulCycle?.success_count ?? 0,
       },
-      {
-        headers: {
-          "Cache-Control": "no-store",
-        },
-      }
+      { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
     console.error("Sales dashboard API error:", error);
-
     return NextResponse.json(
       {
         success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to retrieve sales data.",
+        error: error instanceof Error
+          ? error.message
+          : "Unable to retrieve sales data.",
       },
       { status: 500 }
     );

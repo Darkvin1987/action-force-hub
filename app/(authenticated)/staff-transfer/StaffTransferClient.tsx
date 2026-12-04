@@ -47,13 +47,17 @@ export default function StaffTransferClient() {
       const result = (await response.json()) as ApiResponse;
 
       if (!response.ok) {
-        throw new Error(result.error || "Unable to load staff profiles.");
+        throw new Error(
+          result.error || "Unable to load staff profiles."
+        );
       }
 
       setStaff(result.staff ?? []);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load staff profiles."
+        err instanceof Error
+          ? err.message
+          : "Unable to load staff profiles."
       );
     } finally {
       setLoading(false);
@@ -84,17 +88,21 @@ export default function StaffTransferClient() {
   );
 
   const currentManager = selectedStaff
-    ? activeStaff.find((person) => person.id === selectedStaff.manager_id)
+    ? staff.find((person) => person.id === selectedStaff.manager_id)
     : undefined;
 
   const availableManagers = useMemo(() => {
-    const role = action === "TRANSFER_SC" ? "AM" : "GAM";
+    return activeStaff.filter((person) => {
+      if (person.organization_type !== "ACTION_FORCE") {
+        return false;
+      }
 
-    return activeStaff.filter(
-      (person) =>
-        person.role === role &&
-        person.organization_type === "ACTION_FORCE"
-    );
+      if (action === "TRANSFER_SC") {
+        return ["GAM", "AM"].includes(person.role);
+      }
+
+      return person.role === "GAM";
+    });
   }, [activeStaff, action]);
 
   useEffect(() => {
@@ -109,7 +117,9 @@ export default function StaffTransferClient() {
     setSuccess("");
 
     if (!staffId || !newManagerId) {
-      setError("Please select the staff member and new reporting manager.");
+      setError(
+        "Please select the staff member and new reporting manager."
+      );
       return;
     }
 
@@ -122,16 +132,21 @@ export default function StaffTransferClient() {
       (person) => person.id === newManagerId
     );
 
+    if (!newManager) {
+      setError("The selected new reporting manager is invalid.");
+      return;
+    }
+
     const actionDescription =
       action === "TRANSFER_SC"
-        ? "transfer this SC to the selected AM"
+        ? "transfer this SC to the selected reporting manager"
         : "transfer this AM group to the selected GAM";
 
     const confirmed = window.confirm(
       `Are you sure you want to ${actionDescription}?\n\n` +
         `Staff: ${selectedStaff.full_name}\n` +
         `Current Manager: ${currentManager?.full_name ?? "Not found"}\n` +
-        `New Manager: ${newManager?.full_name ?? "Not found"}\n\n` +
+        `New Manager: ${newManager.full_name} (${newManager.role})\n\n` +
         "This will update the reporting relationship."
     );
 
@@ -155,17 +170,24 @@ export default function StaffTransferClient() {
       const result = (await response.json()) as ApiResponse;
 
       if (!response.ok) {
-        throw new Error(result.error || "Unable to complete the transfer.");
+        throw new Error(
+          result.error || "Unable to complete the transfer."
+        );
       }
 
-      setSuccess(result.message || "Transfer completed successfully.");
+      setSuccess(
+        result.message || "Transfer completed successfully."
+      );
+
       setStaffId("");
       setNewManagerId("");
 
       await loadStaff();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to complete the transfer."
+        err instanceof Error
+          ? err.message
+          : "Unable to complete the transfer."
       );
     } finally {
       setSubmitting(false);
@@ -199,7 +221,11 @@ export default function StaffTransferClient() {
   };
 
   if (loading) {
-    return <p style={{ color: "#64748b" }}>Loading staff profiles...</p>;
+    return (
+      <p style={{ color: "#64748b" }}>
+        Loading staff profiles...
+      </p>
+    );
   }
 
   return (
@@ -209,7 +235,13 @@ export default function StaffTransferClient() {
           Transfer Type
         </h2>
 
-        <p style={{ color: "#64748b", fontSize: 14, marginTop: 8 }}>
+        <p
+          style={{
+            color: "#64748b",
+            fontSize: 14,
+            marginTop: 8,
+          }}
+        >
           Select the type of reporting relationship you want to change.
         </p>
 
@@ -231,6 +263,7 @@ export default function StaffTransferClient() {
 
             <span>
               <strong>Individual SC Transfer</strong>
+
               <span
                 style={{
                   display: "block",
@@ -239,7 +272,8 @@ export default function StaffTransferClient() {
                   marginTop: 4,
                 }}
               >
-                Transfer one Sales Consultant from their current AM to another AM.
+                Transfer one Sales Consultant from their current GAM or AM
+                to another active GAM or AM.
               </span>
             </span>
           </label>
@@ -261,6 +295,7 @@ export default function StaffTransferClient() {
 
             <span>
               <strong>AM Group Transfer</strong>
+
               <span
                 style={{
                   display: "block",
@@ -269,8 +304,8 @@ export default function StaffTransferClient() {
                   marginTop: 4,
                 }}
               >
-                Transfer an AM from their current GAM to another GAM. Their SCs
-                will remain under the same AM.
+                Transfer an AM from their current GAM to another GAM.
+                Their SCs will remain under the same AM.
               </span>
             </span>
           </label>
@@ -317,24 +352,37 @@ export default function StaffTransferClient() {
                 fontSize: 14,
               }}
             >
-              <div style={{ color: "#64748b", marginBottom: 5 }}>
+              <div
+                style={{
+                  color: "#64748b",
+                  marginBottom: 5,
+                }}
+              >
                 Current Reporting Manager
               </div>
 
               <strong>
-                {currentManager?.full_name ?? "No active manager found"}
+                {currentManager
+                  ? `${currentManager.full_name} (${currentManager.role})`
+                  : "No current manager found"}
               </strong>
             </div>
           )}
 
           <div>
             <label style={labelStyle}>
-              {action === "TRANSFER_SC" ? "New AM" : "New GAM"}
+              {action === "TRANSFER_SC"
+                ? "New Reporting Manager (GAM / AM)"
+                : "New GAM"}
             </label>
 
             <select
               value={newManagerId}
-              onChange={(event) => setNewManagerId(event.target.value)}
+              onChange={(event) => {
+                setNewManagerId(event.target.value);
+                setError("");
+                setSuccess("");
+              }}
               style={fieldStyle}
               disabled={!staffId}
             >
@@ -344,11 +392,29 @@ export default function StaffTransferClient() {
                 .filter((person) => person.id !== staffId)
                 .map((person) => (
                   <option key={person.id} value={person.id}>
-                    {person.full_name} ({person.member_code})
+                    {person.full_name} ({person.member_code}) - {person.role}
                   </option>
                 ))}
             </select>
           </div>
+
+          {action === "TRANSFER_SC" && (
+            <div
+              style={{
+                background: "#f0f9ff",
+                border: "1px solid #bae6fd",
+                borderRadius: 10,
+                padding: 14,
+                fontSize: 13,
+                lineHeight: 1.6,
+                color: "#075985",
+              }}
+            >
+              An SC can be transferred directly to any active Action Force
+              GAM or AM. The SC's current manager's role or status will
+              not restrict the transfer.
+            </div>
+          )}
 
           {action === "TRANSFER_AM_GROUP" && selectedStaff && (
             <div
@@ -363,8 +429,8 @@ export default function StaffTransferClient() {
               }}
             >
               Only the selected AM's reporting manager will be changed.
-              Existing SC reporting relationships under this AM will remain
-              unchanged.
+              Existing SC reporting relationships under this AM will
+              remain unchanged.
             </div>
           )}
 
@@ -418,7 +484,9 @@ export default function StaffTransferClient() {
                   : "pointer",
             }}
           >
-            {submitting ? "Processing Transfer..." : "Confirm Transfer"}
+            {submitting
+              ? "Processing Transfer..."
+              : "Confirm Transfer"}
           </button>
         </div>
       </section>

@@ -58,8 +58,10 @@ export async function PATCH(request: Request) {
         : {};
 
     const action = body.action;
+
     const staffId =
       typeof body.staff_id === "string" ? body.staff_id : "";
+
     const newManagerId =
       typeof body.new_manager_id === "string"
         ? body.new_manager_id
@@ -94,10 +96,11 @@ export async function PATCH(request: Request) {
 
     const admin = createAdminClient();
 
+    // Retrieve the selected active staff member.
     const { data: source, error: sourceError } = await admin
       .from("staff_profiles")
       .select(
-        "id, member_code, full_name, role, organization_type, manager_id, status"
+        "id, full_name, role, organization_type, manager_id, status"
       )
       .eq("id", staffId)
       .eq("status", "ACTIVE")
@@ -113,6 +116,7 @@ export async function PATCH(request: Request) {
       );
     }
 
+    // Retrieve the selected active destination manager.
     const { data: newManager, error: managerError } = await admin
       .from("staff_profiles")
       .select("id, full_name, role, organization_type, status")
@@ -130,6 +134,7 @@ export async function PATCH(request: Request) {
       );
     }
 
+    // Individual SC Transfer.
     if (action === "TRANSFER_SC") {
       if (
         source.role !== "SC" ||
@@ -144,63 +149,36 @@ export async function PATCH(request: Request) {
         );
       }
 
+      // SC can report directly to either an active Action Force GAM or AM.
       if (
-        newManager.role !== "AM" ||
+        !["GAM", "AM"].includes(newManager.role) ||
         newManager.organization_type !== "ACTION_FORCE"
       ) {
         return NextResponse.json(
           {
             error:
-              "The new reporting manager must be an active Action Force AM.",
+              "The new reporting manager must be an active Action Force GAM or AM.",
           },
           { status: 400 }
         );
       }
 
-      if (!source.manager_id) {
-        return NextResponse.json(
-          {
-            error:
-              "The selected SC does not have a current reporting manager.",
-          },
-          { status: 400 }
-        );
-      }
-
-      const { data: currentManager, error: currentManagerError } =
-        await admin
-          .from("staff_profiles")
-          .select("id, role, organization_type")
-          .eq("id", source.manager_id)
-          .eq("status", "ACTIVE")
-          .maybeSingle();
-
-      if (
-        currentManagerError ||
-        !currentManager ||
-        currentManager.role !== "AM" ||
-        currentManager.organization_type !== "ACTION_FORCE"
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "The selected SC is not currently reporting to an active AM.",
-          },
-          { status: 400 }
-        );
-      }
+      // No validation of the SC's current manager is required.
+      // The current manager may be a GAM or AM, and their status
+      // or role does not affect the transfer.
 
       if (source.manager_id === newManagerId) {
         return NextResponse.json(
           {
             error:
-              "The selected SC is already reporting to this AM.",
+              "The selected SC is already reporting to this manager.",
           },
           { status: 400 }
         );
       }
     }
 
+    // AM Group Transfer.
     if (action === "TRANSFER_AM_GROUP") {
       if (
         source.role !== "AM" ||
@@ -215,6 +193,7 @@ export async function PATCH(request: Request) {
         );
       }
 
+      // AM group can only be transferred to an active Action Force GAM.
       if (
         newManager.role !== "GAM" ||
         newManager.organization_type !== "ACTION_FORCE"
@@ -235,6 +214,7 @@ export async function PATCH(request: Request) {
         );
       }
 
+      // Keep the existing AM Group Transfer validation.
       const { data: currentManager, error: currentManagerError } =
         await admin
           .from("staff_profiles")
@@ -270,12 +250,11 @@ export async function PATCH(request: Request) {
     }
 
     // Only the selected person's manager_id is changed.
-    // SCs remain attached to their existing AM during an AM group transfer.
+    // For AM group transfers, the SCs remain under their existing AM.
     const { data: updated, error: updateError } = await admin
       .from("staff_profiles")
       .update({ manager_id: newManagerId })
       .eq("id", staffId)
-      .eq("manager_id", source.manager_id)
       .eq("status", "ACTIVE")
       .select(
         "id, member_code, full_name, role, organization_type, manager_id, status"
@@ -283,7 +262,10 @@ export async function PATCH(request: Request) {
       .maybeSingle();
 
     if (updateError) {
-      console.error("Staff transfer failed:", updateError.message);
+      console.error(
+        "Staff transfer failed:",
+        updateError.message
+      );
 
       return NextResponse.json(
         { error: "Unable to complete the staff transfer." },
@@ -295,7 +277,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           error:
-            "The reporting relationship has changed. Refresh the staff list and try again.",
+            "The staff member's details have changed. Refresh the staff list and try again.",
         },
         { status: 409 }
       );
@@ -305,7 +287,7 @@ export async function PATCH(request: Request) {
       success: true,
       message:
         action === "TRANSFER_SC"
-          ? `${source.full_name} has been transferred successfully.`
+          ? `${source.full_name} has been transferred successfully to ${newManager.full_name}.`
           : `${source.full_name} and the existing team structure have been transferred successfully.`,
       staff: updated,
     });
@@ -318,3 +300,4 @@ export async function PATCH(request: Request) {
     );
   }
 }
+

@@ -49,6 +49,9 @@ type SalesApiResponse = {
     newRecruitsThisMonth: number;
   };
   salesStatus: SalesStatusCounts;
+  lastSyncCompletedAt: string | null;
+  lastSyncExpectedCount: number;
+  lastSyncSuccessCount: number;
   error?: string;
 };
 
@@ -79,6 +82,27 @@ const months = [
 
 function formatUnits(value: number) {
   return value.toLocaleString("en-MY");
+}
+
+function formatMalaysiaSyncTime(value: string | null | undefined) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return {
+    time: date.toLocaleTimeString("en-MY", {
+      timeZone: "Asia/Kuala_Lumpur",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true,
+    }),
+    date: date.toLocaleDateString("en-MY", {
+      timeZone: "Asia/Kuala_Lumpur",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }),
+  };
 }
 
 function getProgress(actual: number, target: number) {
@@ -221,6 +245,9 @@ export default function SalesClient({
   const newRecruits = teamSync?.newRecruitsThisMonth ?? 0;
 
   const periodLabel = `${months[month - 1]} ${year}`;
+  const lastSyncCompleted = formatMalaysiaSyncTime(
+    salesData?.lastSyncCompletedAt
+  );
 
   const statusCards: {
     title: string;
@@ -304,42 +331,70 @@ export default function SalesClient({
           </div>
         </div>
 
-        {/* Month and year selection */}
-        <section className="sales-filters">
-          <label>
-            Month
+        {/* Month/year filters and global last completed sync */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "flex-end",
+            justifyContent: "space-between",
+            gap: 16,
+            flexWrap: "wrap",
+            marginBottom: 16,
+          }}
+        >
+          <section className="sales-filters" style={{ marginBottom: 0 }}>
+            <label>
+              Month
+              <select
+                value={month}
+                onChange={(event) => setMonth(Number(event.target.value))}
+              >
+                {months.map((name, index) => (
+                  <option key={name} value={index + 1}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Year
+              <select
+                value={year}
+                onChange={(event) => setYear(Number(event.target.value))}
+              >
+                {years.map((item) => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+          </section>
 
-            <select
-              value={month}
-              onChange={(event) =>
-                setMonth(Number(event.target.value))
-              }
-            >
-              {months.map((name, index) => (
-                <option key={name} value={index + 1}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            Year
-
-            <select
-              value={year}
-              onChange={(event) =>
-                setYear(Number(event.target.value))
-              }
-            >
-              {years.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-        </section>
+          <div
+            aria-live="polite"
+            style={{
+              marginLeft: "auto",
+              textAlign: "right",
+              paddingBottom: 4,
+              minWidth: 230,
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.06em", color: "#64748b" }}>
+              LAST SYNC COMPLETED
+            </div>
+            {lastSyncCompleted ? (
+              <>
+                <div style={{ fontSize: 20, fontWeight: 800, color: "#15803d", marginTop: 4 }}>
+                  {lastSyncCompleted.time}
+                </div>
+                <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                  {lastSyncCompleted.date} · Malaysia Time
+                </div>
+              </>
+            ) : (
+              <div style={{ fontSize: 14, fontWeight: 600, color: "#64748b", marginTop: 5 }}>
+                No successful full sync recorded
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Selected period */}
         <div
