@@ -3,7 +3,7 @@ name: CUCKOO Sales Sync
 
 on:
   schedule:
-    # Every 30 minutes, offset from the top of the hour.
+    # Every 30 minutes, from 6:13 AM until 1:43 AM Malaysia time.
     # GitHub cron uses UTC.
     - cron: "13,43 0-17,22-23 * * *"
 
