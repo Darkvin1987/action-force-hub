@@ -1,7 +1,6 @@
 
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
-import TopBar from "@/components/TopBar";
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
 import SalesClient from "./SalesClient";
 
@@ -37,11 +36,6 @@ export default async function SalesPage() {
 
   return (
     <main className="sales-page">
-      <TopBar
-        role={staff.role}
-        memberCode={staff.member_code}
-      />
-
       <SalesClient
         initialMonth={period.month}
         initialYear={period.year}

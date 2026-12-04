@@ -1,14 +1,17 @@
+
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-
 import AppFooter from "@/components/AppFooter";
 
 type SalesSummary = {
   total: number;
   branded: number;
   coCreated: number;
+  overallTotal: number;
+  overallBranded: number;
+  overallCoCreated: number;
   monthFrom?: string;
   monthTo?: string;
 };
@@ -19,7 +22,7 @@ type SalesStatusCounts = {
   installationStage: number;
   callLogStage: number;
   pendingRiskAssessment: number;
-  pendingSalesInfo: number;
+  pendingDocumentVerifying: number;
   pendingDocumentSubmission: number;
   pendingPayment: number;
   monthFrom: string;
@@ -35,6 +38,7 @@ type SalesApiResponse = {
   };
   personalSales: SalesSummary;
   teamSales: SalesSummary;
+  teamCommissionUnitsNet: number;
   monthlyTargets: {
     personal: number;
     team: number;
@@ -54,7 +58,7 @@ type StatusCategory =
   | "installationStage"
   | "callLogStage"
   | "pendingRiskAssessment"
-  | "pendingSalesInfo"
+  | "pendingDocumentVerifying"
   | "pendingDocumentSubmission"
   | "pendingPayment";
 
@@ -112,20 +116,12 @@ export default function SalesClient({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState("");
-
   const years = Array.from(
     { length: initialYear - 2025 + 1 },
     (_, index) => 2025 + index
   );
 
-  
-  // Prevent duplicate sync requests for the same month
-  // during React development Strict Mode.
-  const syncStartedFor = useRef(new Set<string>());
-
-  // Load saved Sales Results first, then synchronise separately.
+  // Retrieve the selected period's saved figures from Supabase.
   useEffect(() => {
     const controller = new AbortController();
 
@@ -134,7 +130,6 @@ export default function SalesClient({
         setLoading(true);
         setError("");
 
-        // STEP 1: Load saved Supabase figures immediately.
         const response = await fetch(
           `/api/cuckoo/sales?month=${month}&year=${year}`,
           {
@@ -144,7 +139,8 @@ export default function SalesClient({
           }
         );
 
-        const result = await response.json();
+        const result =
+          (await response.json()) as SalesApiResponse;
 
         if (!response.ok || !result.success) {
           throw new Error(
@@ -152,100 +148,9 @@ export default function SalesClient({
           );
         }
 
-        // Display the saved figures without waiting for CUCKOO sync.
-        setSalesData(result);
-        setLoading(false);
-
-        // STEP 2: Only synchronise the current Malaysia month.
-        const nowParts = new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Kuala_Lumpur",
-          year: "numeric",
-          month: "2-digit",
-        }).formatToParts(new Date());
-
-        const currentYear = Number(
-          nowParts.find((part) => part.type === "year")?.value
-        );
-
-        const currentMonth = Number(
-          nowParts.find((part) => part.type === "month")?.value
-        );
-
-        if (month !== currentMonth || year !== currentYear) {
-          return;
+        if (!controller.signal.aborted) {
+          setSalesData(result);
         }
-
-        const syncKey = `${year}-${String(month).padStart(2, "0")}`;
-
-        if (syncStartedFor.current.has(syncKey)) {
-          return;
-        }
-
-        syncStartedFor.current.add(syncKey);
-
-        console.log(
-          "[SALES DASHBOARD] Starting separate sales synchronisation."
-        );
-
-        try {
-          // This request can take longer, but the dashboard is
-          // already displaying the saved figures.
-          const syncResponse = await fetch(
-            "/api/cuckoo/sales/sync",
-            {
-              method: "POST",
-              cache: "no-store",
-            }
-          );
-
-          const syncResult = await syncResponse.json();
-
-          if (!syncResponse.ok || !syncResult.success) {
-            throw new Error(
-              syncResult.error || "Sales synchronisation failed."
-            );
-          }
-
-          console.log(
-            "[SALES DASHBOARD] Synchronisation completed."
-          );
-
-          // STEP 3: Refresh dashboard figures after sync.
-          if (controller.signal.aborted) {
-            return;
-          }
-
-          const refreshResponse = await fetch(
-            `/api/cuckoo/sales?month=${month}&year=${year}`,
-            {
-              method: "GET",
-              cache: "no-store",
-              signal: controller.signal,
-            }
-          );
-
-          const refreshedResult = await refreshResponse.json();
-
-          if (!refreshResponse.ok || !refreshedResult.success) {
-            throw new Error(
-              refreshedResult.error ||
-                "Unable to refresh sales results."
-            );
-          }
-
-          if (!controller.signal.aborted) {
-            setSalesData(refreshedResult);
-          }
-
-        } catch (syncError) {
-          syncStartedFor.current.delete(syncKey);
-
-          console.error(
-            "[SALES DASHBOARD] Background sync error:",
-            syncError
-          );
-        }
-
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           return;
@@ -253,12 +158,13 @@ export default function SalesClient({
 
         console.error("Sales Results error:", err);
 
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Unable to load sales results."
-        );
-
+        if (!controller.signal.aborted) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load sales results."
+          );
+        }
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -271,79 +177,11 @@ export default function SalesClient({
     return () => controller.abort();
   }, [month, year]);
 
-  async function handleManualRefresh() {
-    if (syncing || loading) return;
-
-    setSyncing(true);
-    setSyncMessage("");
-    setError("");
-
-    try {
-      const response = await fetch("/api/cuckoo/sales/sync", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ force: true }),
-        cache: "no-store",
-      });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.error || "Unable to refresh sales."
-        );
-      }
-
-      // Reload the dashboard figures from Supabase.
-      const refreshResponse = await fetch(
-        `/api/cuckoo/sales?month=${month}&year=${year}`,
-        {
-          method: "GET",
-          cache: "no-store",
-        }
-      );
-
-      const refreshedResult = await refreshResponse.json();
-
-      if (!refreshResponse.ok || !refreshedResult.success) {
-        throw new Error(
-          refreshedResult.error || "Unable to reload sales figures."
-        );
-      }
-
-      setSalesData(refreshedResult);
-
-      if (result.failedCount > 0) {
-        setSyncMessage(
-          `Refresh completed with ${result.failedCount} failed member sync(s).`
-        );
-      } else if (result.inProgressCount > 0) {
-        setSyncMessage(
-          "Some members are already synchronising. Please try again shortly."
-        );
-      } else {
-        setSyncMessage(
-          "Sales figures successfully refreshed from CUCKOO."
-        );
-      }
-    } catch (err) {
-      console.error("Manual sales refresh error:", err);
-
-      setSyncMessage(
-        err instanceof Error
-          ? err.message
-          : "Unable to refresh sales."
-      );
-    } finally {
-      setSyncing(false);
-    }
-  }
-
   // Navigate to CRM with the selected Sales Status.
   function openStatusDetails(category: StatusCategory) {
-    router.push(`/crm?status=${encodeURIComponent(category)}`);
+    router.push(
+      `/crm?status=${encodeURIComponent(category)}`
+    );
   }
 
   const personalSales = salesData?.personalSales;
@@ -352,8 +190,10 @@ export default function SalesClient({
   const teamSync = salesData?.teamSync;
   const salesStatus = salesData?.salesStatus;
 
-  const personalActual = personalSales?.total ?? 0;
-  const teamActual = teamSales?.total ?? 0;
+  // MONTHLY TARGET CALCULATION:
+  // Use Overall Sales (sales_date), NOT NET Sales (net_date).
+  const personalActual = personalSales?.overallTotal ?? 0;
+  const teamActual = teamSales?.overallTotal ?? 0;
 
   const personalTarget = monthlyTargets?.personal ?? 0;
   const teamTarget = monthlyTargets?.team ?? 0;
@@ -367,6 +207,15 @@ export default function SalesClient({
     teamActual,
     teamTarget
   );
+
+  // NET SALES CARD:
+  // Keep NET Sales figures separate from target calculations.
+  const personalNetTotal = personalSales?.total ?? 0;
+  const teamNetTotal = teamSales?.total ?? 0;
+
+  // Total commission units from authorised team NET sales.
+  const teamCommissionUnitsNet =
+    salesData?.teamCommissionUnitsNet ?? 0;
 
   const activeMembers = teamSync?.teamMemberCount ?? 0;
   const newRecruits = teamSync?.newRecruitsThisMonth ?? 0;
@@ -409,16 +258,16 @@ export default function SalesClient({
       icon: "☎",
     },
     {
-      title: "Pending Risk Assessment / Doc. Verification",
+      title: "Pending Risk Assessment",
       category: "pendingRiskAssessment",
       count: salesStatus?.pendingRiskAssessment ?? 0,
       color: "risk",
       icon: "⌕",
     },
     {
-      title: "Pending Sales Info",
-      category: "pendingSalesInfo",
-      count: salesStatus?.pendingSalesInfo ?? 0,
+      title: "Pending Doc. Verifying",
+      category: "pendingDocumentVerifying",
+      count: salesStatus?.pendingDocumentVerifying ?? 0,
       color: "sales-info",
       icon: "▤",
     },
@@ -430,7 +279,7 @@ export default function SalesClient({
       icon: "▤",
     },
     {
-      title: "Pending Payment",
+      title: "Pending Payment / Pending Deduction",
       category: "pendingPayment",
       count: salesStatus?.pendingPayment ?? 0,
       color: "pending-payment",
@@ -441,11 +290,14 @@ export default function SalesClient({
   return (
     <>
       <div className="sales-container">
+
         {/* Page heading */}
         <div className="sales-title-row">
           <div>
             <p className="sales-eyebrow">ACTION FORCE HUB</p>
+
             <h1>Sales Results</h1>
+
             <p className="sales-muted">
               Track your performance and your team's progress.
             </p>
@@ -456,6 +308,7 @@ export default function SalesClient({
         <section className="sales-filters">
           <label>
             Month
+
             <select
               value={month}
               onChange={(event) =>
@@ -472,6 +325,7 @@ export default function SalesClient({
 
           <label>
             Year
+
             <select
               value={year}
               onChange={(event) =>
@@ -487,10 +341,7 @@ export default function SalesClient({
           </label>
         </section>
 
-        {/*<div className="sales-period-label">
-          Showing results for {periodLabel}
-        </div>*/}
-
+        {/* Selected period */}
         <div
           style={{
             display: "flex",
@@ -501,49 +352,10 @@ export default function SalesClient({
             marginBottom: 16,
           }}
         >
-        <div className="sales-period-label">
-          Showing results for {periodLabel}
+          <div className="sales-period-label">
+            Showing results for {periodLabel}
+          </div>
         </div>
-
-        <button
-          type="button"
-          onClick={handleManualRefresh}
-          disabled={syncing || loading}
-          style={{
-            padding: "10px 16px",
-            background: syncing ? "#7890b5" : "#234B87",
-            color: "#ffffff",
-            border: "none",
-            borderRadius: 8,
-            fontWeight: 600,
-            cursor: syncing || loading ? "not-allowed" : "pointer",
-            opacity: syncing || loading ? 0.75 : 1,
-          }}
-          >
-          {syncing ? "Refreshing Sales..." : "↻ Refresh Sales"}
-        </button>
-    </div>
-
-    {syncMessage && (
-      <p
-        role="status"
-        aria-live="polite"
-        style={{
-          margin: "0 0 16px",
-          padding: 12,
-          borderRadius: 8,
-          background: syncMessage.includes("successfully")
-            ? "#e8f5e9"
-            : "#fff4e5",
-          color: syncMessage.includes("successfully")
-            ? "#237a38"
-            : "#8a5700",
-          fontSize: 13,
-        }}
-      >
-        {syncMessage}
-      </p>
-    )}
 
         {error && (
           <p className="sales-error" role="alert">
@@ -554,14 +366,17 @@ export default function SalesClient({
         {/* Main dashboard cards */}
         <section className="section">
           <div className="dashboard-cards-grid">
-            {/* Monthly Sales Targets */}
+
+            {/* Monthly Sales Targets - based on Overall Sales */}
             <article className="dashboard-info-card">
               <div className="dashboard-card-heading">
                 <div className="stat-icon blue">◎</div>
+
                 <div>
                   <h3>Monthly Sales Targets</h3>
+
                   <span className="dashboard-card-subtitle">
-                    Target vs Actual Performance
+                    Overall Sales: Target vs Actual
                   </span>
                 </div>
               </div>
@@ -569,6 +384,7 @@ export default function SalesClient({
               <div className="target-block">
                 <div className="target-row">
                   <span>Personal Sales</span>
+
                   <strong>
                     {loading
                       ? "Loading..."
@@ -587,6 +403,7 @@ export default function SalesClient({
                   <span>
                     {formatPercentage(personalActual, personalTarget)}
                   </span>
+
                   <span>
                     {formatUnits(
                       getRemaining(personalActual, personalTarget)
@@ -599,6 +416,7 @@ export default function SalesClient({
               <div className="target-block">
                 <div className="target-row">
                   <span>Team Sales</span>
+
                   <strong>
                     {loading
                       ? "Loading..."
@@ -617,6 +435,7 @@ export default function SalesClient({
                   <span>
                     {formatPercentage(teamActual, teamTarget)}
                   </span>
+
                   <span>
                     {formatUnits(
                       getRemaining(teamActual, teamTarget)
@@ -631,8 +450,10 @@ export default function SalesClient({
             <article className="dashboard-info-card">
               <div className="dashboard-card-heading">
                 <div className="stat-icon green">♧</div>
+
                 <div>
                   <h3>Team Members</h3>
+
                   <span className="dashboard-card-subtitle">
                     Team growth for {periodLabel}
                   </span>
@@ -644,10 +465,12 @@ export default function SalesClient({
                   <span className="member-stat-label">
                     Total Active Members
                   </span>
+
                   <strong className="member-stat-value">
                     {loading ? "..." : formatUnits(activeMembers)}
                   </strong>
                 </div>
+
                 <span className="member-stat-tag">ACTIVE</span>
               </div>
 
@@ -656,10 +479,12 @@ export default function SalesClient({
                   <span className="member-stat-label">
                     New Recruits This Month
                   </span>
+
                   <strong className="member-stat-value">
                     {loading ? "..." : formatUnits(newRecruits)}
                   </strong>
                 </div>
+
                 <div className="recruit-indicator">
                   +{formatUnits(newRecruits)}
                 </div>
@@ -670,23 +495,26 @@ export default function SalesClient({
               </p>
             </article>
 
-            {/* Net Sales */}
+            {/* NET Sales - based on net_date */}
             <article className="dashboard-info-card">
               <div className="dashboard-card-heading">
                 <div className="stat-icon orange">▥</div>
+
                 <div>
-                  <h3>Net Sales</h3>
+                  <h3>NET Sales</h3>
+
                   <span className="dashboard-card-subtitle">
-                    Personal and Team Sales
+                    Sales based on NET Date
                   </span>
                 </div>
               </div>
 
               <div className="net-sales-section">
-                <h4>Personal Sales</h4>
+                <h4>Personal NET Sales</h4>
 
                 <div className="net-sales-row">
                   <span>CUCKOO Branded</span>
+
                   <strong>
                     {loading
                       ? "..."
@@ -696,6 +524,7 @@ export default function SalesClient({
 
                 <div className="net-sales-row">
                   <span>CUCKOO Co-Created</span>
+
                   <strong>
                     {loading
                       ? "..."
@@ -704,20 +533,22 @@ export default function SalesClient({
                 </div>
 
                 <div className="net-sales-total team-net-total">
-                  <span>Personal Total</span>
+                  <span>Personal NET Total</span>
+
                   <strong>
                     {loading
                       ? "..."
-                      : `${formatUnits(personalActual)} units`}
+                      : `${formatUnits(personalNetTotal)} units`}
                   </strong>
                 </div>
               </div>
 
               <div className="net-sales-section">
-                <h4>Authorised Team Sales</h4>
+                <h4>Authorised Team NET Sales</h4>
 
                 <div className="net-sales-row">
                   <span>CUCKOO Branded</span>
+
                   <strong>
                     {loading
                       ? "..."
@@ -727,6 +558,7 @@ export default function SalesClient({
 
                 <div className="net-sales-row">
                   <span>CUCKOO Co-Created</span>
+
                   <strong>
                     {loading
                       ? "..."
@@ -735,21 +567,34 @@ export default function SalesClient({
                 </div>
 
                 <div className="net-sales-total team-net-total">
-                  <span>Team Total</span>
+                  <span>Team NET Total</span>
+
                   <strong>
                     {loading
                       ? "..."
-                      : `${formatUnits(teamActual)} units`}
+                      : `${formatUnits(teamNetTotal)} units`}
+                  </strong>
+                </div>
+
+                {/* Total Commission Unit NET */}
+                <div className="net-sales-total team-net-total">
+                  <span>Total Commission Unit NET</span>
+
+                  <strong>
+                    {loading
+                      ? "..."
+                      : formatUnits(teamCommissionUnitsNet)}
                   </strong>
                 </div>
               </div>
 
               <p className="sales-period">
-                Period: {year}-{String(month).padStart(2, "0")}-01
+                NET Date Period: {year}-{String(month).padStart(2, "0")}-01
                 {" "}to{" "}
                 {personalSales?.monthTo ?? ""}
               </p>
             </article>
+
           </div>
         </section>
 
@@ -758,6 +603,7 @@ export default function SalesClient({
           <div className="section-heading sales-status-heading">
             <div>
               <h2>Sales Status</h2>
+
               <p className="sales-status-description">
                 Overview of sales processing and pending actions in{" "}
                 {periodLabel}

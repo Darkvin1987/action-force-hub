@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -21,12 +22,33 @@ const ALL_NAV_ITEMS = [
 export default function BottomNav({ role }: BottomNavProps) {
   const pathname = usePathname();
 
+  const normalizedRole = role?.trim().toUpperCase();
+
+  const allRoles = ["DIRECTOR", "GAM", "AM", "SC", "ID"];
+
   const navItems = ALL_NAV_ITEMS.filter((item) => {
+    // Memo: Allow all Action Force roles
+    if (item.href === "/memo") {
+      return allRoles.includes(normalizedRole ?? "");
+    }
+
+    // Team and Staff: Director only
+    if (item.href === "/team" || item.href === "/staff") {
+      return normalizedRole === "DIRECTOR";
+    }
+
+    // Other navigation items: Follow existing permissions
     const allowedRoles = NAVIGATION_PERMISSIONS[item.href] ?? [];
-    return role ? allowedRoles.includes(role) : false;
+
+    return normalizedRole
+      ? allowedRoles.some(
+          (allowedRole) =>
+            allowedRole.toUpperCase() === normalizedRole
+        )
+      : false;
   });
 
-  const isDirector = role === "DIRECTOR";
+  const isDirector = normalizedRole === "DIRECTOR";
 
   return (
     <nav

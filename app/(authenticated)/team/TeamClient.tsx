@@ -206,20 +206,6 @@ export default function TeamClient({
 
   return (
     <main className="team-page">
-      <header className="team-header">
-        <a href="/" className="team-brand">
-          <span className="team-logo">AF</span>
-          <span>
-            <strong>ACTION FORCE</strong>
-            <small>HUB · ORGANIZATION</small>
-          </span>
-        </a>
-
-        <a href="/sales" className="team-header-link">
-          Sales Results →
-        </a>
-      </header>
-
       <div className="team-container">
         <div className="team-title-row">
           <div>

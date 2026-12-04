@@ -1,5 +1,5 @@
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStaffProfile } from "@/lib/staff/get-staff-profile";
@@ -30,6 +30,7 @@ type RawOrder = {
   rentalScheme?: string;
   contractMonths?: number;
   obligationPeriodMonths?: number;
+  psi_unit_count?: number | null;
   installation?: {
     address?: {
       line1?: string;
@@ -62,21 +63,32 @@ type StatusCategory = {
   label: string;
 };
 
+type SalesOrder = {
+  sales_no: string;
+  member_code: string;
+  brand: string | null;
+  sales_date: string | null;
+  net_date: string | null;
+  step_name: string | null;
+  status_name: string | null;
+  is_paid: boolean | null;
+  psi_unit_count: number | null;
+  amount: number | null;
+  raw_order: unknown;
+};
+
 const STATUS_CATEGORIES: StatusCategory[] = [
   { key: "netSales", label: "NET Sales" },
   { key: "incompletePayment", label: "Incomplete Payment" },
   { key: "installationStage", label: "Installation Stage" },
   { key: "callLogStage", label: "Call Log Stage" },
+  { key: "pendingRiskAssessment", label: "Pending Risk Assessment" },
+  { key: "pendingDocumentVerifying", label: "Pending Doc. Verifying" },
+  { key: "pendingDocumentSubmission", label: "Pending Doc. Submission" },
   {
-    key: "pendingRiskAssessment",
-    label: "Pending Risk Assessment / Doc. Verification",
+    key: "pendingPayment",
+    label: "Pending Payment / Pending Deduction",
   },
-  { key: "pendingSalesInfo", label: "Pending Sales Info" },
-  {
-    key: "pendingDocumentSubmission",
-    label: "Pending Doc. Submission",
-  },
-  { key: "pendingPayment", label: "Pending Payment" },
 ];
 
 const allowedRoles: Record<string, string[]> = {
@@ -86,6 +98,13 @@ const allowedRoles: Record<string, string[]> = {
   SC: [],
   ID: [],
 };
+
+// Exclude sales order numbers containing C1, C2 or G1.
+function isExcludedSalesOrder(
+  salesNo: string | null | undefined
+): boolean {
+  return /C1|C2|G1/i.test(salesNo ?? "");
+}
 
 function getAuthorisedTeam(
   currentStaff: StaffRecord,
@@ -150,60 +169,153 @@ function getAddress(raw: RawOrder): string[] {
   );
 }
 
+function sanitiseCallLog(value: unknown): string | null {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return null;
+  }
+
+  function clean(item: unknown): unknown {
+    if (Array.isArray(item)) {
+      return item.map(clean);
+    }
+
+    if (item && typeof item === "object") {
+      const output: Record<string, unknown> = {};
+
+      for (const [key, child] of Object.entries(item)) {
+        if (/nric|identity|icnumber|password|token/i.test(key)) {
+          continue;
+        }
+
+        output[key] = clean(child);
+      }
+
+      return output;
+    }
+
+    return item;
+  }
+
+  const safeValue = clean(value);
+
+  return typeof safeValue === "string"
+    ? safeValue
+    : JSON.stringify(safeValue, null, 2);
+}
+
 function getCustomerStatuses(order: {
+  sales_no: string;
   net_date: string | null;
-  is_paid: boolean | null;
+  psi_unit_count: number | null;
   status_name: string | null;
   step_name: string | null;
 }): string[] {
   const statuses: string[] = [];
 
-  // Same conditions as lib/cuckoo/sales-status.ts.
+  const excluded = isExcludedSalesOrder(order.sales_no);
 
-  if (order.net_date !== null) {
+  // C1, C2 and G1 are excluded from these three categories.
+  if (!excluded && order.net_date !== null) {
     statuses.push("NET Sales");
   }
 
+  // Incomplete Payment:
+  // psi_unit_count must be null and step must be Installation Complete.
   if (
-    order.is_paid === false &&
-    order.status_name === "Active"
+    !excluded &&
+    order.psi_unit_count === null &&
+    order.step_name === "Installation Complete"
   ) {
     statuses.push("Incomplete Payment");
   }
 
-  if (order.step_name === "Installation Stage") {
+  if (
+    !excluded &&
+    order.step_name === "Installation Stage"
+  ) {
     statuses.push("Installation Stage");
   }
 
+  // Other CRM categories remain unchanged.
   if (order.step_name === "Call-Log Stage") {
     statuses.push("Call Log Stage");
   }
 
-  if (
-    order.step_name ===
-    "Pending Risk Assessment / Doc. Verification"
-  ) {
-    statuses.push(
-      "Pending Risk Assessment / Doc. Verification"
-    );
+  if (order.step_name === "Pending Risk Assessment") {
+    statuses.push("Pending Risk Assessment");
   }
 
-  if (order.step_name === "Pending Sales Info") {
-    statuses.push("Pending Sales Info");
+  if (order.step_name === "Pending Document Verifying") {
+    statuses.push("Pending Doc. Verifying");
   }
 
   if (order.step_name === "Pending Document Submission") {
     statuses.push("Pending Doc. Submission");
   }
 
-  if (order.step_name === "Pending Payment") {
-    statuses.push("Pending Payment");
+  // Combine Pending Payment and all Pending Deduction stages.
+  const pendingPaymentStages = [
+    "Pending Payment",
+    "Pending Deduction Result",
+    "Pending Deduction Submission",
+    "Pending Re-Attempt Deduction",
+  ];
+
+  if (pendingPaymentStages.includes(order.step_name ?? "")) {
+    statuses.push("Pending Payment / Pending Deduction");
   }
 
   return statuses;
 }
 
-export async function GET() {
+// Get the current Malaysia month and year.
+function getCurrentMalaysiaMonthYear() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+
+  return {
+    year: Number(
+      parts.find((part) => part.type === "year")?.value
+    ),
+    month: Number(
+      parts.find((part) => part.type === "month")?.value
+    ),
+  };
+}
+
+// Generate the selected month's date range.
+// The end date is exclusive.
+function getSelectedMonthRange(
+  year: number,
+  month: number
+) {
+  const from =
+    `${year}-${String(month).padStart(2, "0")}-01`;
+
+  const nextMonthDate = new Date(
+    Date.UTC(year, month, 1)
+  );
+
+  const toExclusive = [
+    nextMonthDate.getUTCFullYear(),
+    String(nextMonthDate.getUTCMonth() + 1).padStart(2, "0"),
+    "01",
+  ].join("-");
+
+  return {
+    from,
+    toExclusive,
+  };
+}
+
+export async function GET(request: NextRequest) {
   try {
     // 1. Authenticate the logged-in staff member.
     const staff = await getStaffProfile();
@@ -228,11 +340,58 @@ export async function GET() {
       );
     }
 
-    // 2. Connect to Supabase.
+    // 2. Read and validate selected month and year.
+    const searchParams = request.nextUrl.searchParams;
+
+    const requestedMonth = searchParams.get("month");
+    const requestedYear = searchParams.get("year");
+
+    const currentPeriod = getCurrentMalaysiaMonthYear();
+
+    const month = requestedMonth === null
+      ? currentPeriod.month
+      : Number(requestedMonth);
+
+    const year = requestedYear === null
+      ? currentPeriod.year
+      : Number(requestedYear);
+
+    if (
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid month selected.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      !Number.isInteger(year) ||
+      year < 2000 ||
+      year > 2100
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid year selected.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { from, toExclusive } =
+      getSelectedMonthRange(year, month);
+
+    // 3. Connect to Supabase.
     // CRM does not trigger CUCKOO API synchronisation.
     const admin = createAdminClient();
 
-    // 3. Retrieve active staff profiles.
+    // 4. Retrieve active staff profiles.
     const { data: staffRows, error: staffError } = await admin
       .from("staff_profiles")
       .select(
@@ -258,7 +417,7 @@ export async function GET() {
       );
     }
 
-    // 4. Determine the authorised team.
+    // 5. Determine the authorised team.
     const authorisedTeam = getAuthorisedTeam(
       currentStaff,
       allStaff
@@ -284,7 +443,7 @@ export async function GET() {
       installationStage: 0,
       callLogStage: 0,
       pendingRiskAssessment: 0,
-      pendingSalesInfo: 0,
+      pendingDocumentVerifying: 0,
       pendingDocumentSubmission: 0,
       pendingPayment: 0,
     };
@@ -298,33 +457,24 @@ export async function GET() {
       });
     }
 
-    // 5. Retrieve ALL historical sales records from Supabase.
-    // No sales_date filter is applied.
-    // Retrieve records in batches of 1,000.
+    // 6. Retrieve sales records for the selected month.
+    // Filter using sales_date, from the 1st of the selected month
+    // until (but not including) the 1st of the following month.
 
     const pageSize = 1000;
     let offset = 0;
 
-    const salesOrders: Array<{
-      sales_no: string;
-      member_code: string;
-      brand: string | null;
-      sales_date: string | null;
-      net_date: string | null;
-      step_name: string | null;
-      status_name: string | null;
-      is_paid: boolean | null;
-      amount: number | null;
-      raw_order: unknown;
-    }> = [];
+    const salesOrders: SalesOrder[] = [];
 
     while (true) {
       const { data, error } = await admin
         .from("cuckoo_sales_orders")
         .select(
-          "sales_no, member_code, brand, sales_date, net_date, step_name, status_name, is_paid, amount, raw_order"
+          "sales_no, member_code, brand, sales_date, net_date, step_name, status_name, is_paid, psi_unit_count, amount, raw_order"
         )
         .in("member_code", memberCodes)
+        .gte("sales_date", from)
+        .lt("sales_date", toExclusive)
         .order("sales_date", { ascending: false })
         .order("sales_no", { ascending: false })
         .range(offset, offset + pageSize - 1);
@@ -335,7 +485,7 @@ export async function GET() {
         );
       }
 
-      const rows = data ?? [];
+      const rows = (data ?? []) as SalesOrder[];
 
       salesOrders.push(...rows);
 
@@ -346,7 +496,7 @@ export async function GET() {
       offset += pageSize;
     }
 
-    // Remove duplicate sales orders.
+    // 7. Remove duplicate sales orders.
     // Each member_code + sales_no combination should appear only once.
     const uniqueSalesOrders = Array.from(
       new Map(
@@ -357,7 +507,7 @@ export async function GET() {
       ).values()
     );
 
-    // 6. Map member codes to consultant names.
+    // 8. Map member codes to consultant names.
     const consultantNames = new Map(
       visibleStaff.map((person) => [
         person.member_code,
@@ -365,8 +515,8 @@ export async function GET() {
       ])
     );
 
-    // 7. Convert stored sales orders into CRM records.
-    const customers = salesOrders.map((order) => {
+    // 9. Convert stored sales orders into CRM records.
+    const customers = uniqueSalesOrders.map((order) => {
       const raw = getRawOrder(order.raw_order);
 
       const contact = raw.installation?.serviceContact;
@@ -461,10 +611,13 @@ export async function GET() {
           hasAppointment:
             raw.installation?.hasAppointment ?? false,
         },
+
+        // Call Log information from CUCKOO raw order.
+        callLog: sanitiseCallLog(raw.callLog),
       };
     });
 
-    // 8. Calculate the eight category counts.
+    // 10. Calculate the eight category counts.
     // An order can belong to more than one category.
     const summary = {
       total: customers.length,
@@ -487,24 +640,27 @@ export async function GET() {
 
       pendingRiskAssessment: customers.filter((customer) =>
         customer.customerStatuses.includes(
-          "Pending Risk Assessment / Doc. Verification"
+          "Pending Risk Assessment"
         )
       ).length,
 
-      pendingSalesInfo: customers.filter((customer) =>
-        customer.customerStatuses.includes("Pending Sales Info")
+      pendingDocumentVerifying: customers.filter((customer) =>
+        customer.customerStatuses.includes("Pending Doc. Verifying")
       ).length,
 
       pendingDocumentSubmission: customers.filter((customer) =>
         customer.customerStatuses.includes("Pending Doc. Submission")
       ).length,
 
+      // Combined count for Pending Payment and Pending Deduction.
       pendingPayment: customers.filter((customer) =>
-        customer.customerStatuses.includes("Pending Payment")
+        customer.customerStatuses.includes(
+          "Pending Payment / Pending Deduction"
+        )
       ).length,
     };
 
-    // 9. Return the CRM records.
+    // 11. Return the CRM records.
     return NextResponse.json(
       {
         success: true,
