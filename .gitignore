@@ -48,3 +48,7 @@ next-env.d.ts
 
 # Local route backups - do not commit
 /route-backup/
+
+# Dependencies
+node_modules/
+**/node_modules/
