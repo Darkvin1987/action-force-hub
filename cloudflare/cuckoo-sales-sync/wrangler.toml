@@ -4,10 +4,7 @@ compatibility_date = "2026-11-08"
 compatibility_flags = ["nodejs_compat"]
 
 [triggers]
-crons = [
-  "0,30 22-23,0-16 * * *",
-  "0 17 * * *"
-]
+crons = ["0 1-16 * * *"]
 
 [[queues.producers]]
 binding = "SALES_SYNC_QUEUE"
