@@ -42,28 +42,28 @@ export async function getSalesStatusCounts(
   }
 
   async function countOrders(
-  configure: (query: any) => any,
-  dateColumn: "sales_date" | "net_date" = "sales_date"
-) {
-  let query: any = supabase
-    .from("cuckoo_sales_orders")
-    .select("sales_no", { count: "exact", head: true })
-    .in("member_code", memberCodes)
-    .gte(dateColumn, from)
-    .lt(dateColumn, toExclusive);
+    configure: (query: any) => any,
+    dateColumn: "sales_date" | "net_date" = "sales_date"
+  ) {
+    let query: any = supabase
+      .from("cuckoo_sales_orders")
+      .select("sales_no", { count: "exact", head: true })
+      .in("member_code", memberCodes)
+      .gte(dateColumn, from)
+      .lt(dateColumn, toExclusive);
 
-  query = configure(query);
+    query = configure(query);
 
-  const { count, error } = await query;
+    const { count, error } = await query;
 
-  if (error) {
-    throw new Error(
-      `Unable to retrieve sales status: ${error.message}`
-    );
+    if (error) {
+      throw new Error(
+        `Unable to retrieve sales status: ${error.message}`
+      );
+    }
+
+    return count ?? 0;
   }
-
-  return count ?? 0;
-}
 
   const [
     netSales,
@@ -75,17 +75,29 @@ export async function getSalesStatusCounts(
     pendingDocumentSubmission,
     pendingPayment,
   ] = await Promise.all([
-    // NET Sales
+    // NET Sales:
+    // NET date must exist.
+    // PSI unit count must not be NULL or 0.
     countOrders(
-      (q) => q.not("net_date", "is", null),
+      (q) =>
+        q
+          .not("net_date", "is", null)
+          .not("psi_unit_count", "is", null)
+          .neq("psi_unit_count", 0),
       "net_date"
     ),
 
-    // Incomplete Payment
+    // Incomplete Payment:
+    // PSI unit count must be NULL.
+    // Step must be Installation Complete.
+    // Exclude sales order numbers containing C1, C2 or G1.
     countOrders((q) =>
       q
-        .filter("psi_unit_count", "is", "null")
+        .is("psi_unit_count", null)
         .eq("step_name", "Installation Complete")
+        .not("sales_no", "ilike", "%C1%")
+        .not("sales_no", "ilike", "%C2%")
+        .not("sales_no", "ilike", "%G1%")
     ),
 
     // Installation Stage

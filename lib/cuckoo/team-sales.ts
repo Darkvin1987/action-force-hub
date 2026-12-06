@@ -38,6 +38,14 @@ export async function getTeamSales(
       .gte(dateColumn, from)
       .lt(dateColumn, toExclusive);
 
+    // NET Sales must have a valid, non-zero PSI unit count.
+    // Overall Sales based on sales_date remain unchanged.
+    if (dateColumn === "net_date") {
+      query = query
+        .not("psi_unit_count", "is", null)
+        .neq("psi_unit_count", 0);
+    }
+
     if (brand) {
       query = query.eq("brand", brand);
     }
@@ -61,10 +69,13 @@ export async function getTeamSales(
     overallCoCreated,
     overallTotal,
   ] = await Promise.all([
+    // NET Sales - valid PSI units only.
     countSales("net_date", "Cuckoo Branded"),
     countSales("net_date", "Co-Created"),
     countSales("net_date"),
 
+    // Overall Sales - based on sales_date.
+    // Existing target calculation remains unchanged.
     countSales("sales_date", "Cuckoo Branded"),
     countSales("sales_date", "Co-Created"),
     countSales("sales_date"),
