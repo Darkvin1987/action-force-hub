@@ -99,7 +99,8 @@ const allowedRoles: Record<string, string[]> = {
   ID: [],
 };
 
-// Exclude sales order numbers containing C1, C2 or G1.
+// Exclude sales order numbers containing C1, C2 or G1
+// from Incomplete Payment and Installation Stage.
 function isExcludedSalesOrder(
   salesNo: string | null | undefined
 ): boolean {
@@ -218,13 +219,23 @@ function getCustomerStatuses(order: {
 
   const excluded = isExcludedSalesOrder(order.sales_no);
 
-  // C1, C2 and G1 are excluded from these three categories.
-  if (!excluded && order.net_date !== null) {
+  // NET Sales:
+  // Follow the same eligibility rules as Sales Results.
+  // NET date must exist.
+  // PSI unit count must not be NULL or 0.
+  // C1, C2 and G1 are NOT excluded from NET Sales.
+  if (
+    order.net_date !== null &&
+    order.psi_unit_count !== null &&
+    order.psi_unit_count !== 0
+  ) {
     statuses.push("NET Sales");
   }
 
   // Incomplete Payment:
-  // psi_unit_count must be null and step must be Installation Complete.
+  // PSI unit count must be NULL.
+  // Step must be Installation Complete.
+  // Exclude C1, C2 and G1.
   if (
     !excluded &&
     order.psi_unit_count === null &&
@@ -233,6 +244,7 @@ function getCustomerStatuses(order: {
     statuses.push("Incomplete Payment");
   }
 
+  // Installation Stage
   if (
     !excluded &&
     order.step_name === "Installation Stage"
@@ -458,8 +470,16 @@ export async function GET(request: NextRequest) {
     }
 
     // 6. Retrieve sales records for the selected month.
-    // Filter using sales_date, from the 1st of the selected month
-    // until (but not including) the 1st of the following month.
+    //
+    // Retrieve records where EITHER:
+    // - sales_date falls within the selected month
+    // - net_date falls within the selected month
+    //
+    // This ensures NET Sales records are not missed just
+    // because their original sales_date belongs to another month.
+    //
+    // Other CRM categories continue to use sales_date
+    // when determining their status.
 
     const pageSize = 1000;
     let offset = 0;
@@ -473,8 +493,9 @@ export async function GET(request: NextRequest) {
           "sales_no, member_code, brand, sales_date, net_date, step_name, status_name, is_paid, psi_unit_count, amount, raw_order"
         )
         .in("member_code", memberCodes)
-        .gte("sales_date", from)
-        .lt("sales_date", toExclusive)
+        .or(
+          `and(sales_date.gte.${from},sales_date.lt.${toExclusive}),and(net_date.gte.${from},net_date.lt.${toExclusive})`
+        )
         .order("sales_date", { ascending: false })
         .order("sales_no", { ascending: false })
         .range(offset, offset + pageSize - 1);
