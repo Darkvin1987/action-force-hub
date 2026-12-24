@@ -304,10 +304,8 @@ export default function SalesLeaderboards() {
                             borderBottom: "1px solid #e2e8f0",
                           }}
                         >
-                          <div>
-                            {board.role === "SC" ? "NET" : "Group"}
-                          </div>
                           <div>Sales</div>
+                          <div>Unit</div>
                         </th>
 
                         <th

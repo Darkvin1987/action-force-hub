@@ -317,7 +317,7 @@ export async function GET() {
     // Only return boards that the logged-in role can view.
     const leaderboards = visibleRoles.map((role) => ({
       role,
-      title: `Top 10 ${role} Sales Performance`,
+      title: `Top 10 ${role} NET Sales Performance`,
       entries: buildLeaderboard(
         role,
         staff,

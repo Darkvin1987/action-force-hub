@@ -15,6 +15,13 @@ export type SalesStatusCounts = {
   monthTo: string;
 };
 
+// Exclude sales orders containing C1, C2 or G1.
+function isExcludedSalesOrder(
+  salesNo: string | null | undefined
+): boolean {
+  return /C1|C2|G1/i.test(salesNo ?? "");
+}
+
 export async function getSalesStatusCounts(
   supabase: SupabaseClient,
   memberCodes: string[],
@@ -43,14 +50,20 @@ export async function getSalesStatusCounts(
 
   async function countOrders(
     configure: (query: any) => any,
-    dateColumn: "sales_date" | "net_date" = "sales_date"
-  ) {
+    dateColumn: "sales_date" | "net_date" = "sales_date",
+    applyMonthFilter = true
+  ): Promise<number> {
     let query: any = supabase
       .from("cuckoo_sales_orders")
       .select("sales_no", { count: "exact", head: true })
-      .in("member_code", memberCodes)
-      .gte(dateColumn, from)
-      .lt(dateColumn, toExclusive);
+      .in("member_code", memberCodes);
+
+    // Apply selected-month date filtering only when required.
+    if (applyMonthFilter) {
+      query = query
+        .gte(dateColumn, from)
+        .lt(dateColumn, toExclusive);
+    }
 
     query = configure(query);
 
@@ -75,9 +88,9 @@ export async function getSalesStatusCounts(
     pendingDocumentSubmission,
     pendingPayment,
   ] = await Promise.all([
-    // NET Sales:
-    // NET date must exist.
-    // PSI unit count must not be NULL or 0.
+    // 1. NET Sales
+    // Selected month's NET Date.
+    // Exclude PSI NULL and zero, but retain fractional units.
     countOrders(
       (q) =>
         q
@@ -87,49 +100,66 @@ export async function getSalesStatusCounts(
       "net_date"
     ),
 
-    // Incomplete Payment:
-    // PSI unit count must be NULL.
-    // Step must be Installation Complete.
-    // Exclude sales order numbers containing C1, C2 or G1.
-    countOrders((q) =>
-      q
-        .is("psi_unit_count", null)
-        .eq("step_name", "Installation Complete")
-        .not("sales_no", "ilike", "%C1%")
-        .not("sales_no", "ilike", "%C2%")
-        .not("sales_no", "ilike", "%G1%")
+    // 2. Incomplete Payment
+    // All historical records.
+    // PSI must be NULL and step must be Installation Complete.
+    // Exclude C1, C2 and G1.
+    countOrders(
+      (q) =>
+        q
+          .is("psi_unit_count", null)
+          .eq("step_name", "Installation Complete")
+          .not("sales_no", "ilike", "%C1%")
+          .not("sales_no", "ilike", "%C2%")
+          .not("sales_no", "ilike", "%G1%"),
+      "sales_date",
+      false
     ),
 
-    // Installation Stage
-    countOrders((q) =>
-      q.eq("step_name", "Installation Stage")
+    // 3. Installation Stage
+    // All historical records.
+    // Exclude C1, C2 and G1.
+    countOrders(
+      (q) =>
+        q
+          .eq("step_name", "Installation Stage")
+          .not("sales_no", "ilike", "%C1%")
+          .not("sales_no", "ilike", "%C2%")
+          .not("sales_no", "ilike", "%G1%"),
+      "sales_date",
+      false
     ),
 
-    // Call Log Stage
+    // 4. Call Log Stage
+    // Selected month's Sales Date.
     countOrders((q) =>
       q.eq("step_name", "Call-Log Stage")
     ),
 
-    // Pending Risk Assessment
+    // 5. Pending Risk Assessment
+    // Selected month's Sales Date.
     countOrders((q) =>
       q
         .eq("step_name", "Pending Risk Assessment")
         .eq("status_name", "Active")
     ),
 
-    // Pending Document Verifying
+    // 6. Pending Document Verifying
+    // Selected month's Sales Date.
     countOrders((q) =>
       q
         .eq("step_name", "Pending Document Verifying")
         .eq("status_name", "Active")
     ),
 
-    // Pending Document Submission
+    // 7. Pending Document Submission
+    // Selected month's Sales Date.
     countOrders((q) =>
       q.eq("step_name", "Pending Document Submission")
     ),
 
-    // Combined Pending Payment / Pending Deduction
+    // 8. Pending Payment / Pending Deduction
+    // Selected month's Sales Date.
     countOrders((q) =>
       q.in("step_name", [
         "Pending Payment",

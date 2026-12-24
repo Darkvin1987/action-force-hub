@@ -494,11 +494,12 @@ export async function GET(request: NextRequest) {
         )
         .in("member_code", memberCodes)
         .or(
-          `and(sales_date.gte.${from},sales_date.lt.${toExclusive}),and(net_date.gte.${from},net_date.lt.${toExclusive})`
+          `and(sales_date.gte.${from},sales_date.lt.${toExclusive}),step_name.eq.Installation Stage,and(step_name.eq.Installation Complete,psi_unit_count.is.null)`
         )
         .order("sales_date", { ascending: false })
         .order("sales_no", { ascending: false })
         .range(offset, offset + pageSize - 1);
+
 
       if (error) {
         throw new Error(
